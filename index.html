@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code Galaxy – your GitHub as a solar system</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #03040a; overflow: hidden;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #e6edf3; }
+  canvas { display: block; }
+  #form { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
+    display: flex; gap: 8px; padding: 10px; border-radius: 14px;
+    background: rgba(20,24,40,.7); backdrop-filter: blur(10px);
+    border: 1px solid rgba(255,255,255,.12); }
+  #form input { width: 220px; max-width: 50vw; padding: 10px 12px; border-radius: 10px;
+    border: 1px solid rgba(255,255,255,.18); background: rgba(0,0,0,.4); color: #fff; font-size: 15px; outline: none; }
+  #form input:focus { border-color: #58a6ff; }
+  #form button { padding: 10px 16px; border: 0; border-radius: 10px; cursor: pointer; font-weight: 700;
+    background: linear-gradient(135deg, #58a6ff, #bc8cff); color: #fff; font-size: 15px; }
+  #form button:disabled { opacity: .5; cursor: wait; }
+  #hud { position: fixed; top: 16px; left: 16px; max-width: 70vw; padding: 12px 14px; border-radius: 14px;
+    background: rgba(20,24,40,.6); backdrop-filter: blur(8px); border: 1px solid rgba(255,255,255,.1); }
+  #hud h1 { margin: 0 0 4px; font-size: 18px; }
+  #hud p { margin: 0 0 8px; font-size: 13px; opacity: .75; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; margin: 0 6px 4px 0; padding: 2px 8px;
+    border-radius: 999px; font-size: 12px; background: rgba(255,255,255,.08); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  #msg { position: fixed; top: 16px; right: 16px; max-width: 60vw; padding: 10px 14px; border-radius: 12px;
+    background: rgba(255,80,80,.15); border: 1px solid rgba(255,80,80,.4); font-size: 14px; display: none; }
+  #msg.info { background: rgba(88,166,255,.15); border-color: rgba(88,166,255,.4); }
+  #tip { position: fixed; pointer-events: none; display: none; max-width: 260px; padding: 10px 12px;
+    border-radius: 12px; background: rgba(10,12,24,.92); border: 1px solid rgba(255,255,255,.18); font-size: 13px; z-index: 5; }
+  #tip b { font-size: 14px; display: block; margin-bottom: 3px; }
+  #tip small { display: block; opacity: .7; margin-top: 4px; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="hud"><h1 id="hTitle">Code Galaxy</h1><p id="hSub"></p><div id="hLangs"></div></div>
+<div id="msg"></div>
+<div id="tip"></div>
+
+<form id="form" autocomplete="off">
+  <input id="user" type="text" placeholder="GitHub username" maxlength="39" spellcheck="false">
+  <button id="go" type="submit">Launch 🚀</button>
+</form>
+
+<script>
+(function () {
+  "use strict";
+
+  var canvas = document.getElementById("c");
+  var ctx = canvas.getContext("2d");
+  var tip = document.getElementById("tip");
+  var msgEl = document.getElementById("msg");
+  var goBtn = document.getElementById("go");
+  var W = 0, H = 0;
+
+  var LANG = {
+    JavaScript: "#f1e05a", TypeScript: "#3178c6", Python: "#3572A5", Java: "#b07219",
+    "C++": "#f34b7d", C: "#aaaaaa", "C#": "#178600", Go: "#00ADD8", Rust: "#dea584",
+    Ruby: "#701516", PHP: "#4F5D95", HTML: "#e34c26", CSS: "#9b6bff", Shell: "#89e051",
+    Kotlin: "#A97BFF", Swift: "#F05138", "Jupyter Notebook": "#DA5B0B", Dart: "#00B4AB",
+    Lua: "#6a7cff", Vue: "#41b883"
+  };
+
+  function colorFor(lang) {
+    if (!lang) return "#8b949e";
+    if (LANG[lang]) return LANG[lang];
+    var h = 0;
+    for (var i = 0; i < lang.length; i++) h = (h * 31 + lang.charCodeAt(i)) % 360;
+    return "hsl(" + h + ",70%,60%)";
+  }
+
+  /* ---------- state ---------- */
+  var planets = [];
+  var sun = { img: null, ready: false };
+  var stars = [];
+  var mouse = { x: -999, y: -999 };
+  var hovered = null;
+  var lastHovered = null;
+
+  for (var s = 0; s < 260; s++) {
+    stars.push({ x: Math.random(), y: Math.random(), r: Math.random() * 1.6 + 0.4,
+      sp: Math.random() * 2 + 0.5, ph: Math.random() * 6.28 });
+  }
+
+  function resize() {
+    var dpr = window.devicePixelRatio || 1;
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = Math.floor(W * dpr);
+    canvas.height = Math.floor(H * dpr);
+    canvas.style.width = W + "px";
+    canvas.style.height = H + "px";
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  /* ---------- UI helpers ---------- */
+  function say(text, isInfo) {
+    if (!text) { msgEl.style.display = "none"; return; }
+    msgEl.textContent = text;
+    msgEl.className = isInfo ? "info" : "";
+    msgEl.style.display = "block";
+  }
+
+  function updateHud(title, sub, repos) {
+    document.getElementById("hTitle").textContent = title;
+    document.getElementById("hSub").textContent = sub;
+    var counts = {};
+    repos.forEach(function (r) { if (r.language) counts[r.language] = (counts[r.language] || 0) + 1; });
+    var top = Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a]; }).slice(0, 6);
+    var box = document.getElementById("hLangs");
+    box.textContent = "";
+    top.forEach(function (l) {
+      var chip = document.createElement("span");
+      chip.className = "chip";
+      var dot = document.createElement("span");
+      dot.className = "dot";
+      dot.style.background = colorFor(l);
+      chip.appendChild(dot);
+      chip.appendChild(document.createTextNode(l + " · " + counts[l]));
+      box.appendChild(chip);
+    });
+  }
+
+  /* ---------- build the galaxy ---------- */
+  function build(user, repos) {
+    var now = Date.now();
+    var list = repos.slice().sort(function (a, b) {
+      return new Date(b.pushed_at || 0) - new Date(a.pushed_at || 0);
+    }).slice(0, 60);
+
+    planets = list.map(function (r, i) {
+      var days = Math.max(0, (now - new Date(r.pushed_at || 0).getTime()) / 864e5);
+      var f = (i + 0.5) / list.length;
+      var stars_ = r.stargazers_count || 0;
+      var size = r.size || 0;
+      return {
+        repo: r,
+        f: f,
+        a0: (i * 2.399963) % (Math.PI * 2),
+        speed: (0.08 + 0.5 / (1 + days / 45)) * (1 - f * 0.6),
+        r: 5 + Math.min(16, Math.sqrt(stars_) * 1.6) + Math.min(5, Math.log10(size + 1)),
+        color: colorFor(r.language),
+        glow: stars_ > 0,
+        x: -999, y: -999
+      };
+    });
+
+    sun.ready = false;
+    sun.img = null;
+    if (user && user.avatar_url) {
+      var img = new Image();
+      img.onload = function () { sun.ready = true; };
+      img.onerror = function () { sun.ready = false; };
+      img.src = user.avatar_url + (user.avatar_url.indexOf("?") > -1 ? "&" : "?") + "s=160";
+      sun.img = img;
+    }
+
+    var name = user ? (user.name || user.login) : "Demo Galaxy";
+    updateHud(name, planets.length + " planets" + (user ? " · @" + user.login : " · type a username below"), list);
+  }
+
+  function demo() {
+    var langs = ["JavaScript", "Python", "Rust", "Go", "TypeScript", "C++", "HTML", "CSS", "Java"];
+    var fake = [];
+    for (var i = 0; i < 26; i++) {
+      fake.push({
+        name: "demo-repo-" + (i + 1),
+        description: "A sample repository",
+        language: langs[i % langs.length],
+        stargazers_count: Math.floor(Math.pow(Math.random(), 3) * 400),
+        forks_count: Math.floor(Math.random() * 30),
+        size: Math.floor(Math.random() * 20000),
+        fork: i % 7 === 0,
+        pushed_at: new Date(Date.now() - Math.random() * 400 * 864e5).toISOString(),
+        html_url: "https://github.com"
+      });
+    }
+    build(null, fake);
+  }
+
+  /* ---------- fetch from GitHub ---------- */
+  async function load(name) {
+    name = (name || "").trim();
+    if (!/^[a-zA-Z0-9-]{1,39}$/.test(name)) { say("Please enter a valid GitHub username."); return; }
+    goBtn.disabled = true;
+    say("Scanning the galaxy of @" + name + " …", true);
+    try {
+      var base = "https://api.github.com/users/" + encodeURIComponent(name);
+      var res = await Promise.all([fetch(base), fetch(base + "/repos?per_page=100&sort=pushed")]);
+      var uRes = res[0], rRes = res[1];
+      if (uRes.status === 404) { say("User not found: @" + name); return; }
+      if (uRes.status === 403 || uRes.status === 429 || rRes.status === 403 || rRes.status === 429) {
+        say("GitHub rate limit reached. Please try again in a few minutes."); return;
+      }
+      if (!uRes.ok || !rRes.ok) { say("GitHub returned an error (" + (uRes.ok ? rRes.status : uRes.status) + ")."); return; }
+      var user = await uRes.json();
+      var repos = await rRes.json();
+      if (!Array.isArray(repos) || repos.length === 0) { say("@" + name + " has no public repositories yet."); return; }
+      build(user, repos);
+      say("");
+      try { history.replaceState(null, "", "?user=" + encodeURIComponent(name)); } catch (e) { /* ignore (e.g. file://) */ }
+    } catch (err) {
+      say("Network error. Check your internet connection and try again.");
+    } finally {
+      goBtn.disabled = false;
+    }
+  }
+
+  document.getElementById("form").addEventListener("submit", function (e) {
+    e.preventDefault();
+    load(document.getElementById("user").value);
+  });
+
+  /* ---------- interaction ---------- */
+  function pick(x, y) {
+    var best = null, bestD = Infinity;
+    for (var i = 0; i < planets.length; i++) {
+      var p = planets[i];
+      var d = Math.hypot(p.x - x, p.y - y);
+      if (d <= p.r + 6 && d < bestD) { best = p; bestD = d; }
+    }
+    return best;
+  }
+
+  function showTip(p) {
+    tip.textContent = "";
+    var r = p.repo;
+    var b = document.createElement("b"); b.textContent = r.name; tip.appendChild(b);
+    var line = document.createElement("div");
+    line.textContent = (r.language || "Unknown language") + "  ⭐ " + (r.stargazers_count || 0) + "  🍴 " + (r.forks_count || 0) + (r.fork ? "  (fork)" : "");
+    tip.appendChild(line);
+    if (r.description) {
+      var d = document.createElement("small"); d.textContent = r.description; tip.appendChild(d);
+    }
+    var pushed = document.createElement("small");
+    pushed.textContent = "Last push: " + (r.pushed_at ? new Date(r.pushed_at).toLocaleDateString() : "never") + "  · click to open";
+    tip.appendChild(pushed);
+    tip.style.display = "block";
+  }
+
+  function moveTip() {
+    var x = mouse.x + 16, y = mouse.y + 16;
+    if (x + 270 > W) x = mouse.x - 270;
+    if (y + 130 > H) y = mouse.y - 130;
+    tip.style.left = Math.max(4, x) + "px";
+    tip.style.top = Math.max(4, y) + "px";
+  }
+
+  window.addEventListener("pointermove", function (e) { mouse.x = e.clientX; mouse.y = e.clientY; });
+  canvas.addEventListener("click", function (e) {
+    mouse.x = e.clientX; mouse.y = e.clientY;
+    var p = pick(mouse.x, mouse.y);
+    if (p && p.repo.html_url) window.open(p.repo.html_url, "_blank", "noopener");
+  });
+
+  /* ---------- drawing ---------- */
+  function drawPlanet(p) {
+    var r = p.r;
+    ctx.save();
+    if (p.glow) { ctx.shadowColor = p.color; ctx.shadowBlur = r * 2; }
+    ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+    ctx.fillStyle = p.color; ctx.fill();
+    ctx.restore();
+
+    var g = ctx.createRadialGradient(p.x - r * 0.35, p.y - r * 0.35, r * 0.1, p.x, p.y, r);
+    g.addColorStop(0, "rgba(255,255,255,0.65)");
+    g.addColorStop(0.5, "rgba(255,255,255,0)");
+    g.addColorStop(1, "rgba(0,0,0,0.55)");
+    ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+    ctx.fillStyle = g; ctx.fill();
+
+    if (p.repo.fork) {
+      ctx.beginPath(); ctx.ellipse(p.x, p.y, r * 1.6, r * 0.5, -0.4, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(255,255,255,0.8)"; ctx.lineWidth = 1.5; ctx.stroke();
+    }
+    if (p === hovered) {
+      ctx.beginPath(); ctx.arc(p.x, p.y, r + 4, 0, Math.PI * 2);
+      ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
+    }
+  }
+
+  function drawSun(cx, cy, t) {
+    var R = 34;
+    var pulse = 1 + Math.sin(t * 2) * 0.04;
+    var g = ctx.createRadialGradient(cx, cy, R * 0.5, cx, cy, R * 3.2 * pulse);
+    g.addColorStop(0, "rgba(255,190,80,0.55)");
+    g.addColorStop(1, "rgba(255,120,0,0)");
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(cx, cy, R * 3.2 * pulse, 0, Math.PI * 2); ctx.fill();
+
+    ctx.save();
+    ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.closePath(); ctx.clip();
+    if (sun.ready && sun.img) {
+      ctx.drawImage(sun.img, cx - R, cy - R, R * 2, R * 2);
+    } else {
+      var sg = ctx.createRadialGradient(cx, cy, 2, cx, cy, R);
+      sg.addColorStop(0, "#fff3b0"); sg.addColorStop(1, "#ff9d00");
+      ctx.fillStyle = sg; ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+    }
+    ctx.restore();
+    ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(255,200,100,0.9)"; ctx.lineWidth = 2.5; ctx.stroke();
+  }
+
+  function frame(ts) {
+    var t = ts / 1000;
+
+    var bg = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.max(W, H) * 0.7);
+    bg.addColorStop(0, "#101530"); bg.addColorStop(1, "#03040a");
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+
+    for (var i = 0; i < stars.length; i++) {
+      var st = stars[i];
+      ctx.globalAlpha = 0.35 + 0.65 * Math.abs(Math.sin(t * st.sp + st.ph));
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(st.x * W, st.y * H, st.r, st.r);
+    }
+    ctx.globalAlpha = 1;
+
+    var cx = W / 2, cy = H / 2 - 10;
+    var innerX = 80, innerY = 36;
+    var maxRx = Math.max(innerX + 60, W / 2 - 30);
+    var maxRy = Math.max(innerY + 50, H / 2 - 90);
+
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = "rgba(255,255,255,0.07)";
+    var back = [], front = [];
+
+    for (var k = 0; k < planets.length; k++) {
+      var p = planets[k];
+      var rx = innerX + p.f * (maxRx - innerX);
+      var ry = innerY + p.f * (maxRy - innerY);
+      ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
+
+      var a = p.a0 + t * p.speed;
+      p.x = cx + rx * Math.cos(a);
+      p.y = cy + ry * Math.sin(a);
+      (Math.sin(a) < 0 ? back : front).push(p);
+    }
+
+    hovered = pick(mouse.x, mouse.y);
+    canvas.style.cursor = hovered ? "pointer" : "default";
+    if (hovered !== lastHovered) {
+      lastHovered = hovered;
+      if (hovered) showTip(hovered); else tip.style.display = "none";
+    }
+    if (hovered) moveTip();
+
+    back.forEach(drawPlanet);
+    drawSun(cx, cy, t);
+    front.forEach(drawPlanet);
+
+    requestAnimationFrame(frame);
+  }
+
+  /* ---------- start ---------- */
+  var params = new URLSearchParams(window.location.search);
+  var initial = params.get("user");
+  demo();
+  if (initial) {
+    document.getElementById("user").value = initial;
+    load(initial);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
